@@ -86,6 +86,82 @@ def to_markdown(detail: dict, folder: dict, tags: list[str] | None = None, favor
     return "\n".join(lines).rstrip() + "\n"
 
 
+def to_obsidian(
+    detail: dict,
+    folder: dict,
+    tags: list[str] | None = None,
+    favorita: bool = False,
+    origem: str = "",
+    voltar_indice: bool = False,
+) -> str:
+    """Markdown da nota de vault. O download de `to_markdown` não passa por aqui."""
+    session = detail.get("session") or {}
+    lines = [
+        *_front_matter(session, folder, tags or [], favorita, (("origem", origem),)),
+        "",
+    ]
+    if voltar_indice:
+        lines.extend(["[[indice]]", ""])
+    lines.extend(
+        [
+            f"# {session.get('title') or '(sem pedido)'}",
+            "",
+            f"- Folder: {folder.get('label') or folder.get('slug') or ''}",
+            f"- Tela: `{session.get('id') or ''}`",
+            f"- Início: {session.get('started_at') or '—'}",
+            f"- Atualizada: {session.get('updated_at') or '—'}",
+            "",
+            "Conteúdo de arquivos gravados na conversa não entra neste arquivo: só o caminho.",
+            "",
+        ]
+    )
+    final = (session.get("last_comment") or "").strip()
+    if final:
+        lines.extend(["## Comentário final", "", _quote(final), ""])
+    lines.extend(["## Conversa", ""])
+    for event in detail.get("events") or []:
+        lines.extend(_obsidian_event(event))
+    if session.get("truncated"):
+        lines.extend(
+            [
+                "",
+                f"_Trechos do meio foram omitidos ({session.get('omitted') or 0} eventos)._",
+            ]
+        )
+    return "\n".join(lines).rstrip() + "\n"
+
+
+_CALLOUT = {
+    "user": "quote",
+    "comment": "note",
+    "command": "example",
+    "tool": "info",
+    "subagent": "abstract",
+    "thinking": "abstract",
+}
+
+
+def _obsidian_event(event: dict) -> list[str]:
+    tipo = _CALLOUT.get(str(event.get("kind") or ""), "info")
+    when = f" · {event['at']}" if event.get("at") else ""
+    linhas = [f"> [!{tipo}] {kind_label(event)}{when}"]
+    partes: list[str] = []
+    if event.get("detail"):
+        partes.append(str(event["detail"]))
+    texto = str(event.get("text") or "")
+    if texto:
+        partes.append(texto)
+    if event.get("cwd"):
+        partes.append(str(event["cwd"]))
+    if event.get("subagent") and event.get("kind") != "subagent":
+        partes.append(f"Agente auxiliar {event['subagent']}")
+    corpo = "\n".join(partes)
+    if corpo:
+        linhas.extend(f"> {linha}" for linha in corpo.splitlines())
+    linhas.append("")
+    return linhas
+
+
 def to_html(detail: dict, folder: dict) -> str:
     session = detail.get("session") or {}
     title = session.get("title") or "(sem pedido)"
@@ -295,7 +371,13 @@ def events_html(events: list[dict]) -> str:
     return "\n".join(_html_event(event) for event in events)
 
 
-def _front_matter(session: dict, folder: dict, tags: list[str], favorita: bool) -> list[str]:
+def _front_matter(
+    session: dict,
+    folder: dict,
+    tags: list[str],
+    favorita: bool,
+    extras: tuple[tuple[str, object], ...] = (),
+) -> list[str]:
     campos = (
         ("titulo", session.get("title") or ""),
         ("sessao", session.get("id") or ""),
@@ -304,6 +386,7 @@ def _front_matter(session: dict, folder: dict, tags: list[str], favorita: bool) 
         ("atualizada", session.get("updated_at") or ""),
         ("favorita", favorita),
         ("tags", list(tags)),
+        *extras,
     )
     # JSON é YAML válido, então os valores ficam escapados corretamente.
     return ["---", *(f"{chave}: {json.dumps(valor, ensure_ascii=False)}" for chave, valor in campos), "---"]

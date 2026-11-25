@@ -14,8 +14,10 @@ import streamlit as st
 
 import i18n
 import metadados
+import obsidian_vault
 import temas
 from export_formats import ExportError, build_download, events_html
+from obsidian_vault import VaultError
 from lote import montar_zip
 from metadados import MetadadosError
 import reader
@@ -99,6 +101,11 @@ def main() -> None:
     st.session_state.setdefault("tema", temas.TEMA_PADRAO)
     st.session_state.setdefault("idioma", i18n.PADRAO)
     st.session_state.setdefault("fonte", FONTES[0])
+    if "obsidian_vault" not in st.session_state:
+        try:
+            st.session_state["obsidian_vault"] = obsidian_vault.caminho_salvo()
+        except VaultError:
+            st.session_state["obsidian_vault"] = ""
     catalogo = temas.por_nome(load_temas())
     tema = catalogo.get(st.session_state["tema"]) or catalogo[temas.TEMA_PADRAO]
     st.markdown(f"<style>{temas.css(tema)}{temas.ESTILO_COMUM}</style>", unsafe_allow_html=True)
@@ -366,6 +373,127 @@ def _export_bar(folder: dict, summary: dict) -> None:
                 on_click=_registrar_exportacao,
                 args=(folder["slug"], summary["id"], summary.get("updated_at") or "", fmt),
             )
+    _obsidian_conversa(folder, summary)
+
+
+def _obsidian_conversa(folder: dict, summary: dict) -> None:
+    st.markdown(f"**{T('obsidian.titulo')}**")
+    aviso = st.session_state.get("obsidian_trazer_msg") or {}
+    if aviso.get("id") == summary["id"]:
+        if aviso.get("novo"):
+            st.success(T("obsidian.trazida"))
+        else:
+            st.info(T("obsidian.sem_novidade"))
+    _mostrar_anotacao(folder, summary)
+    with st.form("obsidian-gravar", border=False):
+        st.text_input(T("obsidian.caminho"), key="obsidian_vault")
+        sobrescrever = st.checkbox(T("obsidian.sobrescrever"))
+        gravar = st.form_submit_button(T("obsidian.gravar"), width="stretch")
+    if gravar:
+        _gravar_conversa_no_vault(folder, summary, sobrescrever)
+    else:
+        _mostrar_nota_gravada(summary["id"])
+    if st.button(T("obsidian.trazer"), key=f"trazer-{summary['id']}", width="stretch"):
+        _trazer_do_vault(folder, summary)
+
+
+def _gravar_conversa_no_vault(folder: dict, summary: dict, sobrescrever: bool) -> None:
+    texto = st.session_state.get("obsidian_vault") or ""
+    try:
+        vault = obsidian_vault.validar_vault(texto)
+        obsidian_vault.salvar_caminho(str(vault))
+        dados = metadados.carregar()
+        chave = metadados.chave(folder["slug"], summary["id"])
+        registro = metadados.obter(dados, chave)
+        with st.spinner(T("obsidian.gravando")):
+            detalhe = load_detail(
+                folder["fonte"],
+                folder["slug"],
+                summary["id"],
+                summary.get("updated_at") or "",
+                True,
+            )
+            nota = obsidian_vault.gravar_nota(
+                vault,
+                detalhe,
+                folder,
+                registro["tags"],
+                registro["favorita"],
+                sobrescrever=sobrescrever,
+                hash_anterior=registro["hash_obsidian"],
+            )
+        if not nota.protegida:
+            relativo = nota.arquivo.resolve().relative_to(vault.resolve()).as_posix()
+            metadados.definir_obsidian(dados, chave, nota.hash_gerado, relativo)
+            metadados.salvar(dados)
+    except VaultError as exc:
+        st.error(T(f"obsidian.erro.{exc.codigo}"))
+        return
+    except (CursorSessionsError, ExportError, MetadadosError, OSError) as exc:
+        st.error(getattr(exc, "detail", None) or str(exc))
+        return
+    st.session_state["obsidian_nota"] = {
+        "id": summary["id"],
+        "arquivo": str(nota.arquivo),
+        "uri": nota.uri,
+        "protegida": nota.protegida,
+        "nome": nota.arquivo.name,
+    }
+    _mostrar_nota_gravada(summary["id"])
+
+
+def _mostrar_nota_gravada(session_id: str) -> None:
+    nota = st.session_state.get("obsidian_nota") or {}
+    if nota.get("id") != session_id or not nota.get("arquivo"):
+        return
+    if nota.get("protegida"):
+        st.warning(T("obsidian.protegida", nome=nota.get("nome") or ""))
+    else:
+        st.success(T("obsidian.gravado", caminho=nota["arquivo"]))
+    st.link_button(T("obsidian.abrir"), nota["uri"], width="stretch")
+
+
+def _mostrar_anotacao(folder: dict, summary: dict) -> None:
+    try:
+        registro = metadados.obter(metadados.carregar(), metadados.chave(folder["slug"], summary["id"]))
+    except MetadadosError as exc:
+        st.error(str(exc))
+        return
+    texto = (registro.get("nota_obsidian") or "").strip()
+    if not texto:
+        return
+    st.markdown(f"**{T('obsidian.anotacao')}**")
+    st.markdown(texto)
+
+
+def _trazer_do_vault(folder: dict, summary: dict) -> None:
+    texto_vault = st.session_state.get("obsidian_vault") or ""
+    try:
+        vault = obsidian_vault.validar_vault(texto_vault)
+        dados = metadados.carregar()
+        chave = metadados.chave(folder["slug"], summary["id"])
+        registro = metadados.obter(dados, chave)
+        with st.spinner(T("obsidian.gravando")):
+            detalhe = load_detail(
+                folder["fonte"],
+                folder["slug"],
+                summary["id"],
+                summary.get("updated_at") or "",
+                True,
+            )
+            texto, novo = obsidian_vault.ler_anotacao(
+                vault, detalhe, folder, registro["tags"], registro["favorita"]
+            )
+        metadados.definir_nota_obsidian(dados, chave, texto if novo else "")
+        metadados.salvar(dados)
+    except VaultError as exc:
+        st.error(T(f"obsidian.erro.{exc.codigo}"))
+        return
+    except (CursorSessionsError, ExportError, MetadadosError, OSError) as exc:
+        st.error(getattr(exc, "detail", None) or str(exc))
+        return
+    st.session_state["obsidian_trazer_msg"] = {"id": summary["id"], "novo": novo}
+    st.rerun()
 
 
 def _exportar_pasta(folder: dict, payload: dict) -> None:
@@ -402,6 +530,67 @@ def _exportar_pasta(folder: dict, payload: dict) -> None:
                 on_click=_registrar_lote,
                 args=(pronto["gravados"],),
             )
+        st.divider()
+        somente_novas_vault = st.checkbox(T("export.so_novas"), key="obsidian_so_novas")
+        sobrescrever_vault = st.checkbox(T("obsidian.sobrescrever"), key="obsidian_sobrescrever_pasta")
+        remover_ausentes = st.checkbox(T("obsidian.remover"), key="obsidian_remover")
+        remover_editadas = st.checkbox(T("obsidian.remover_editadas"), key="obsidian_remover_editadas")
+        if st.button(T("obsidian.gravar_pasta"), width="stretch"):
+            _gravar_pasta_no_vault(
+                folder, payload, somente_novas_vault, sobrescrever_vault, remover_ausentes, remover_editadas
+            )
+
+
+def _gravar_pasta_no_vault(
+    folder: dict,
+    payload: dict,
+    somente_novas: bool,
+    sobrescrever: bool,
+    remover: bool,
+    remover_editadas: bool,
+) -> None:
+    texto = st.session_state.get("obsidian_vault") or ""
+    try:
+        vault = obsidian_vault.validar_vault(texto)
+        obsidian_vault.salvar_caminho(str(vault))
+        conversas = []
+        with st.spinner(T("obsidian.gravando_pasta")):
+            for resumo in payload.get("sessions") or []:
+                detalhe = load_detail(
+                    folder["fonte"],
+                    folder["slug"],
+                    resumo["id"],
+                    resumo.get("updated_at") or "",
+                    True,
+                )
+                conversas.append((resumo, detalhe))
+            dados = metadados.carregar()
+            gravados, puladas, protegidas = obsidian_vault.gravar_pasta(
+                vault, folder, conversas, dados, somente_novas, sobrescrever
+            )
+            removidas: list[str] = []
+            mantidas: list[str] = []
+            if remover:
+                ids = {resumo["id"] for resumo, _ in conversas}
+                removidas, mantidas = obsidian_vault.remover_ausentes(
+                    vault, folder, ids, dados, remover_editadas
+                )
+        for chave, fmt, atualizada in gravados:
+            metadados.registrar_exportacao(dados, chave, fmt, atualizada)
+        metadados.salvar(dados)
+    except VaultError as exc:
+        st.error(T(f"obsidian.erro.{exc.codigo}"))
+        return
+    except (CursorSessionsError, ExportError, MetadadosError, OSError) as exc:
+        st.error(getattr(exc, "detail", None) or str(exc))
+        return
+    st.success(T("obsidian.resultado", gravadas=len(gravados), puladas=puladas))
+    if protegidas:
+        st.warning(T("obsidian.protegidas", nomes=", ".join(protegidas)))
+    if remover:
+        st.info(T("obsidian.removidas", n=len(removidas)))
+        if mantidas:
+            st.warning(T("obsidian.mantidas", nomes=", ".join(mantidas)))
 
 
 def _nome_zip(folder: dict) -> str:

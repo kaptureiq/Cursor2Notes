@@ -1,5 +1,6 @@
 {
-  "_comentario": "Cabeçalho e logo do PDF. 'logo' aceita caminho absoluto ou relativo a esta pasta (PNG ou JPG). Deixe vazio para não usar.",
+  "_comentario": "Cabeçalho e logo do PDF. 'logo' aceita caminho absoluto ou relativo a esta pasta (PNG ou JPG). Deixe vazio para não usar. 'vault' é a pasta do vault do Obsidian.",
   "cabecalho": "",
-  "logo": ""
+  "logo": "",
+  "vault": ""
 }

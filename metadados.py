@@ -45,6 +45,9 @@ def obter(dados: dict, key: str) -> dict:
         "tags": list(registro.get("tags") or []),
         "favorita": bool(registro.get("favorita")),
         "exportadas": dict(registro.get("exportadas") or {}),
+        "hash_obsidian": str(registro.get("hash_obsidian") or ""),
+        "arquivo_obsidian": str(registro.get("arquivo_obsidian") or ""),
+        "nota_obsidian": str(registro.get("nota_obsidian") or ""),
     }
 
 
@@ -75,6 +78,27 @@ def alternar_favorita(dados: dict, key: str) -> bool:
 def registrar_exportacao(dados: dict, key: str, fmt: str, atualizada_em: str) -> None:
     registro = obter(dados, key)
     registro["exportadas"][fmt] = atualizada_em
+    _gravar(dados, key, registro)
+
+
+def definir_obsidian(dados: dict, key: str, hash_valor: str, arquivo: str) -> None:
+    registro = obter(dados, key)
+    registro["hash_obsidian"] = hash_valor
+    registro["arquivo_obsidian"] = arquivo
+    _gravar(dados, key, registro)
+
+
+def limpar_obsidian(dados: dict, key: str) -> None:
+    registro = obter(dados, key)
+    registro["exportadas"].pop("obsidian", None)
+    registro["hash_obsidian"] = ""
+    registro["arquivo_obsidian"] = ""
+    _gravar(dados, key, registro)
+
+
+def definir_nota_obsidian(dados: dict, key: str, texto: str) -> None:
+    registro = obter(dados, key)
+    registro["nota_obsidian"] = texto
     _gravar(dados, key, registro)
 
 
