@@ -4,7 +4,7 @@
 
 Consulta local das conversas dos agentes do Cursor, Claude Code, Claude Desktop (Cowork), Claude, VS Code e Antigravity. O aplicativo roda localmente: não sobe servidor, não pede login e não altera as conversas originais.
 
-Na barra lateral, escolha o aplicativo: **Cursor**, **Claude Code**, **Claude Desktop (Cowork)**, **Claude**, **VS Code** ou **Antigravity**. Cada pasta listada corresponde a um projeto deste computador. As pastas temporárias (worktrees e pastas temporárias do Windows) ficam escondidas por padrão nas origens que listam pastas de projeto. A tela lista as conversas dessa pasta, com o pedido, os comandos executados, os comentários e o comentário final. Dá para filtrar a pasta, buscar por pedido, comando ou comentário, e restringir a leitura a pedidos, comentários ou comandos.
+Na barra lateral, escolha o aplicativo: **Cursor**, **Claude Code**, **Claude Desktop (Cowork)**, **Claude**, **VS Code** ou **Antigravity**. Cada pasta listada corresponde a um projeto deste computador. As pastas temporárias (worktrees e pastas temporárias do Windows) ficam escondidas por padrão nas origens que listam pastas de projeto. A tela lista as conversas dessa pasta, com o pedido, os comandos executados, os comentários e o comentário final. Dá para filtrar a pasta, buscar por pedido, comando ou comentário, e restringir a leitura a pedidos, comentários, comandos ou pensamento.
 
 A conversa aberta tem três botões de exportação:
 
@@ -16,22 +16,38 @@ O arquivo exportado leva a conversa inteira. O corpo de arquivos gravados ou edi
 
 Na barra lateral, escolha o idioma da interface e abra a página **Ficha técnica**, que descreve o aplicativo, o stack e as fronteiras de leitura.
 
+## Origens
+
+A leitura é local. `reader.py` escolhe o leitor da origem selecionada.
+
+- **Cursor:** pastas em `~/.cursor/projects`, com as conversas em `agent-transcripts`. Variável: `CURSOR2NOTES_PROJECTS_ROOT`.
+- **Claude Code:** pastas em `~/.claude/projects`, uma conversa por arquivo `.jsonl`. Variável: `CLAUDE2NOTES_PROJECTS_ROOT`.
+- **Claude Desktop (Cowork):** sessões em `%APPDATA%\Claude\local-agent-mode-sessions`, reunidas numa única pasta. Variável: `CLAUDE_DESKTOP2NOTES_ROOT`.
+- **Claude:** cache em `%APPDATA%\Claude\IndexedDB`. Variável: `CLAUDE_APP2NOTES_ROOT`.
+- **VS Code:** banco do Copilot Chat em `%APPDATA%\Code\User\globalStorage\github.copilot-chat\session-store.db`, aberto só para leitura. Variável: `VSCODE2NOTES_DB`.
+- **Antigravity:** transcrições em `~/.gemini/antigravity`. Variável: `ANTIGRAVITY2NOTES_ROOT`.
+
+Defina a variável só quando a origem não estiver nesse local.
+
 ## Organização e exportação
 
 - **Favoritas e tags:** marque uma conversa como favorita e atribua tags separadas por vírgula. Na barra lateral, filtre por favoritas ou por tag. Os dados ficam em `metadados.json`, ao lado do app, e as conversas de origem não são alteradas.
-- **Front matter no Markdown:** cada `.md` começa com título, sessão, pasta, datas, favorita e tags, para importar no Obsidian ou no Notion sem ajustes.
+- **Front matter no Markdown:** o download `.md` começa com título, sessão, pasta, datas, favorita e tags, para colar no Notion ou em outro editor. Esse botão continua sendo um download.
 - **Exportar pasta inteira:** na barra lateral, escolha os formatos e gere um ZIP com todas as conversas da pasta e um `indice.html`. Com "Só conversas novas ou alteradas", o ZIP leva apenas o que mudou desde a última exportação de cada formato.
 - **Cabeçalho e logo do PDF:** edite `export.json` com o texto do cabeçalho e o caminho de um logo PNG ou JPG (relativo a esta pasta ou absoluto).
-- **Redação de segredos:** antes de qualquer exportação, senhas, tokens, chaves e strings de conexão são trocados por `[REDIGIDO]`. Os padrões embutidos estão em `redacao.py`. Em `redacao.json` você pode adicionar regras próprias ou desativar regras embutidas pelo nome. A tela continua mostrando o texto original.
+- **Redação de segredos:** antes de qualquer exportação, inclusive a gravação no vault, senhas, tokens, chaves e strings de conexão são trocados por `[REDIGIDO]`. Os padrões embutidos estão em `redacao.py`. Em `redacao.json` você pode adicionar regras próprias ou desativar regras embutidas pelo nome. A tela continua mostrando o texto original.
 
-Para o caminho das conversas, defina a variável da origem quando ela não estiver no local padrão:
+## Vault do Obsidian
 
-- **Cursor:** `CURSOR2NOTES_PROJECTS_ROOT` (padrão `~/.cursor/projects`)
-- **Claude Code:** `CLAUDE2NOTES_PROJECTS_ROOT` (padrão `~/.claude/projects`)
-- **Claude Desktop (Cowork):** `CLAUDE_DESKTOP2NOTES_ROOT` (padrão `%APPDATA%\Claude\local-agent-mode-sessions`)
-- **Claude:** `CLAUDE_APP2NOTES_ROOT` (padrão `%APPDATA%\Claude\IndexedDB`)
-- **VS Code:** `VSCODE2NOTES_DB` (padrão `%APPDATA%\Code\User\globalStorage\github.copilot-chat\session-store.db`)
-- **Antigravity:** `ANTIGRAVITY2NOTES_ROOT` (padrão `~/.gemini/antigravity`)
+Na conversa aberta, informe a pasta do vault e use **Gravar no vault**. A pasta precisa existir e conter `.obsidian`. O caminho fica no campo `vault` de `export.json` e volta na próxima abertura.
+
+A nota vai para `Cursor2Notes/<origem>/<pasta>/`, com o mesmo nome do download: título e oito caracteres da sessão. O Markdown do vault traz os campos do front matter mais `origem` (Cursor, Claude Code, Cowork, Claude, VS Code ou Antigravity) e abre com o wikilink `[[indice]]`. Cada gravação reescreve o `indice.md` dessa pasta, com um wikilink por nota, a data, a estrela de favorita e as tags. A tela mostra o caminho gravado e o botão **Abrir no Obsidian**.
+
+**Trazer do vault** lê a nota de volta e mostra o texto em **Nota vinda do Obsidian**. A cópia fica em `metadados.json`. A conversa de origem permanece como estava. Se a nota no vault for igual à gerada, a tela avisa que não há texto novo.
+
+Uma nota editada no Obsidian fica no lugar, salvo quando **Sobrescrever notas editadas no Obsidian** está marcado. O `indice.md` é sempre reescrito.
+
+Em **Exportar pasta inteira**, **Gravar a pasta no vault** usa o mesmo caminho e a mesma subpasta. **Só conversas novas ou alteradas** consulta o registro `obsidian` em `metadados.json`, separado dos registros de HTML, Markdown e PDF. **Remover do vault conversas que sumiram** apaga o `.md` rastreado que saiu da lista. Nota editada permanece, salvo quando **Remover também notas editadas** está marcado.
 
 ## Aparência e idioma
 
