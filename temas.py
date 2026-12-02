@@ -24,7 +24,7 @@ ESTILO_COMUM = """
 .ev.thinking .tag { color: var(--c2n-muted); }
 .ev.thinking p { font-style: italic; color: var(--c2n-muted); }
 .ev.tool .tag, .ev.subagent .tag { color: var(--c2n-muted); }
-time, .cwd, .detail, .note, .meta { color: var(--c2n-muted); }
+time, .cwd, .detail, .note, .meta, .corte { color: var(--c2n-muted); }
 .cwd, .detail, time { font-size: 0.85rem; }
 pre { white-space: pre-wrap; word-break: break-word; font-family: Consolas, monospace; font-size: 0.9rem; background: var(--c2n-bg); padding: 0.4rem; border-radius: var(--c2n-radius); }
 p { margin: 0.3rem 0; white-space: pre-wrap; }

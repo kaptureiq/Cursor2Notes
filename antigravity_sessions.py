@@ -27,6 +27,7 @@ from cursor_agent_sessions import (
     TITLE_LIMIT,
     CursorSessionsError,
     _clip,
+    _corte,
     _event,
     _iso,
 )
@@ -142,15 +143,15 @@ def folder_kind(slug: str) -> str:
     return "workspace"
 
 
-def _resumo_ferramenta(nome: str, args: dict) -> str:
+def _resumo_ferramenta(nome: str, args: dict) -> tuple[str, bool, int]:
     for campo in RESUMO_CAMPOS:
         valor = args.get(campo)
         if isinstance(valor, str) and valor.strip():
-            return _clip(f"{nome}: {valor.strip()}", 300)
+            return _corte(f"{nome}: {valor.strip()}", 300)
         if isinstance(valor, list) and valor:
             itens = ", ".join(str(x) for x in valor)
-            return _clip(f"{nome}: {itens}", 300)
-    return _clip(nome, 300)
+            return _corte(f"{nome}: {itens}", 300)
+    return _corte(nome, 300)
 
 
 def _parse_transcript(path: Path, subagent: str = "") -> tuple[list[dict], str]:
@@ -183,23 +184,25 @@ def _parse_transcript(path: Path, subagent: str = "") -> tuple[list[dict], str]:
                     texto = match.group(1).strip()
                 else:
                     texto = CLEAN_TAGS_RE.sub("", raw).strip()
-                texto = _clip(texto, TEXT_LIMIT)
+                texto, cortado, omitidos = _corte(texto, TEXT_LIMIT)
                 if texto:
                     if not primeiro_pedido:
                         primeiro_pedido = texto
                     events.append(
-                        _event("user", texto, at=at, subagent=subagent)
+                        _event("user", texto, at=at, subagent=subagent, cortado=cortado, omitidos=omitidos)
                     )
             elif tipo == "PLANNER_RESPONSE":
                 th = row.get("thinking")
                 if th and isinstance(th, str) and th.strip():
+                    texto, cortado, omitidos = _corte(th, TEXT_LIMIT)
                     events.append(
-                        _event("thinking", _clip(th.strip(), TEXT_LIMIT), at=at, subagent=subagent)
+                        _event("thinking", texto, at=at, subagent=subagent, cortado=cortado, omitidos=omitidos)
                     )
                 cnt = row.get("content")
                 if cnt and isinstance(cnt, str) and cnt.strip():
+                    texto, cortado, omitidos = _corte(cnt, TEXT_LIMIT)
                     events.append(
-                        _event("comment", _clip(cnt.strip(), TEXT_LIMIT), at=at, subagent=subagent)
+                        _event("comment", texto, at=at, subagent=subagent, cortado=cortado, omitidos=omitidos)
                     )
                 tool_calls = row.get("tool_calls")
                 if isinstance(tool_calls, list):
@@ -214,34 +217,48 @@ def _parse_transcript(path: Path, subagent: str = "") -> tuple[list[dict], str]:
                             cmd = str(args.get("CommandLine") or "").strip()
                             summary = str(args.get("toolSummary") or "").strip()
                             cwd = str(args.get("Cwd") or "").strip()
+                            texto, cortado, omitidos = _corte(cmd, COMMAND_LIMIT)
                             events.append(
                                 _event(
                                     "command",
-                                    _clip(cmd, COMMAND_LIMIT),
+                                    texto,
                                     detail=_clip(summary, 240),
                                     tool=name,
                                     cwd=cwd,
                                     at=at,
                                     subagent=subagent,
+                                    cortado=cortado,
+                                    omitidos=omitidos,
                                 )
                             )
                         elif name == "invoke_subagent":
                             role = str(args.get("Role") or args.get("TypeName") or "Agente auxiliar").strip()
                             prompt = str(args.get("Prompt") or "").strip()
+                            texto, cortado, omitidos = _corte(prompt, TEXT_LIMIT)
                             events.append(
                                 _event(
                                     "subagent",
-                                    _clip(prompt, TEXT_LIMIT),
+                                    texto,
                                     detail=_clip(role, 240),
                                     tool=name,
                                     at=at,
                                     subagent=subagent,
+                                    cortado=cortado,
+                                    omitidos=omitidos,
                                 )
                             )
                         else:
-                            detail = _resumo_ferramenta(name, args)
+                            texto, cortado, omitidos = _resumo_ferramenta(name, args)
                             events.append(
-                                _event("tool", detail, tool=name, at=at, subagent=subagent)
+                                _event(
+                                    "tool",
+                                    texto,
+                                    tool=name,
+                                    at=at,
+                                    subagent=subagent,
+                                    cortado=cortado,
+                                    omitidos=omitidos,
+                                )
                             )
     return events, primeiro_pedido
 
@@ -413,6 +430,7 @@ def _resumo_sessao(item: dict) -> dict:
             if len(command_preview) < LIST_COMMANDS and event["text"]:
                 command_preview.append(_clip(event["text"].splitlines()[0], 180))
 
+    final, final_cortado, final_omitidos = _corte(last_comment, COMMENT_LIMIT)
     return {
         "id": item["id"],
         "title": _clip(title, TITLE_LIMIT),
@@ -421,7 +439,9 @@ def _resumo_sessao(item: dict) -> dict:
         "user_turns": users,
         "comments": comments,
         "commands": commands,
-        "last_comment": _clip(last_comment, COMMENT_LIMIT),
+        "last_comment": final,
+        "last_comment_cortado": final_cortado,
+        "last_comment_omitidos": final_omitidos,
         "command_preview": command_preview,
         "subagents": len(item.get("subagents") or []),
     }

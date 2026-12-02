@@ -24,6 +24,7 @@ from cursor_agent_sessions import (
     TITLE_LIMIT,
     CursorSessionsError,
     _clip,
+    _corte,
     _event,
     _iso,
 )
@@ -136,27 +137,39 @@ def _conteudo(row: dict) -> list[dict]:
     return []
 
 
-def _resumo_ferramenta(nome: str, entrada: dict) -> str:
+def _resumo_ferramenta(nome: str, entrada: dict) -> tuple[str, bool, int]:
     for campo in RESUMO_CAMPOS:
         valor = entrada.get(campo)
         if isinstance(valor, str) and valor.strip():
-            return _clip(f"{nome}: {valor.strip()}", 300)
-    return _clip(nome, 300)
+            return _corte(f"{nome}: {valor.strip()}", 300)
+    return _corte(nome, 300)
 
 
 def _ferramenta(bloco: dict, at: str, subagent: str) -> dict:
     nome = str(bloco.get("name") or "tool")
     entrada = bloco.get("input") if isinstance(bloco.get("input"), dict) else {}
     if nome in COMMAND_TOOLS:
+        texto, cortado, omitidos = _corte(str(entrada.get("command") or ""), COMMAND_LIMIT)
         return _event(
             "command",
-            _clip(str(entrada.get("command") or ""), COMMAND_LIMIT),
+            texto,
             detail=_clip(str(entrada.get("description") or ""), 240),
             tool=nome,
             at=at,
             subagent=subagent,
+            cortado=cortado,
+            omitidos=omitidos,
         )
-    return _event("tool", _resumo_ferramenta(nome, entrada), tool=nome, at=at, subagent=subagent)
+    texto, cortado, omitidos = _resumo_ferramenta(nome, entrada)
+    return _event(
+        "tool",
+        texto,
+        tool=nome,
+        at=at,
+        subagent=subagent,
+        cortado=cortado,
+        omitidos=omitidos,
+    )
 
 
 def _events_from_row(row: dict, subagent: str) -> list[dict]:
@@ -166,22 +179,24 @@ def _events_from_row(row: dict, subagent: str) -> list[dict]:
     at = _hora(row.get("timestamp"))
     sub = subagent or ("sidechain" if row.get("isSidechain") else "")
     if tipo == "user":
-        texto = "\n".join(
+        bruto = "\n".join(
             str(bloco.get("text") or "") for bloco in _conteudo(row) if bloco.get("type") == "text"
         )
-        texto = _clip(texto, TEXT_LIMIT)
-        return [_event("user", texto, at=at, subagent=sub)] if texto else []
+        texto, cortado, omitidos = _corte(bruto, TEXT_LIMIT)
+        if not texto:
+            return []
+        return [_event("user", texto, at=at, subagent=sub, cortado=cortado, omitidos=omitidos)]
     made: list[dict] = []
     for bloco in _conteudo(row):
         kind = bloco.get("type")
         if kind == "thinking":
-            texto = _clip(str(bloco.get("thinking") or ""), TEXT_LIMIT)
+            texto, cortado, omitidos = _corte(str(bloco.get("thinking") or ""), TEXT_LIMIT)
             if texto:
-                made.append(_event("thinking", texto, at=at, subagent=sub))
+                made.append(_event("thinking", texto, at=at, subagent=sub, cortado=cortado, omitidos=omitidos))
         elif kind == "text":
-            texto = _clip(str(bloco.get("text") or ""), TEXT_LIMIT)
+            texto, cortado, omitidos = _corte(str(bloco.get("text") or ""), TEXT_LIMIT)
             if texto:
-                made.append(_event("comment", texto, at=at, subagent=sub))
+                made.append(_event("comment", texto, at=at, subagent=sub, cortado=cortado, omitidos=omitidos))
         elif kind == "tool_use":
             made.append(_ferramenta(bloco, at, sub))
     return made
@@ -228,6 +243,7 @@ def _resumo(path: Path, events: list[dict], titulo: str) -> dict:
             commands += 1
             if len(command_preview) < LIST_COMMANDS and event["text"]:
                 command_preview.append(_clip(event["text"].splitlines()[0], 180))
+    final, final_cortado, final_omitidos = _corte(last_comment, COMMENT_LIMIT)
     return {
         "id": path.stem,
         "title": title or "(sem pedido)",
@@ -236,7 +252,9 @@ def _resumo(path: Path, events: list[dict], titulo: str) -> dict:
         "user_turns": users,
         "comments": comments,
         "commands": commands,
-        "last_comment": _clip(last_comment, COMMENT_LIMIT),
+        "last_comment": final,
+        "last_comment_cortado": final_cortado,
+        "last_comment_omitidos": final_omitidos,
         "command_preview": command_preview,
     }
 

@@ -20,6 +20,7 @@ from cursor_agent_sessions import (
     TITLE_LIMIT,
     CursorSessionsError,
     _clip,
+    _corte,
     _event,
 )
 
@@ -140,10 +141,12 @@ def _eventos(turnos: list[sqlite3.Row]) -> list[dict]:
         quando = _hora(turno["timestamp"])
         pedido = turno["user_message"]
         if isinstance(pedido, str) and pedido.strip():
-            feitos.append(_event("user", _clip(pedido, TEXT_LIMIT), at=quando))
+            texto, cortado, omitidos = _corte(pedido, TEXT_LIMIT)
+            feitos.append(_event("user", texto, at=quando, cortado=cortado, omitidos=omitidos))
         resposta = turno["assistant_response"]
         if isinstance(resposta, str) and resposta.strip():
-            feitos.append(_event("comment", _clip(resposta, TEXT_LIMIT), at=quando))
+            texto, cortado, omitidos = _corte(resposta, TEXT_LIMIT)
+            feitos.append(_event("comment", texto, at=quando, cortado=cortado, omitidos=omitidos))
     return feitos
 
 
@@ -163,6 +166,7 @@ def _resumo(sessao: dict) -> dict:
         elif evento["kind"] == "comment" and evento["text"]:
             comentarios += 1
             ultimo = evento["text"]
+    final, final_cortado, final_omitidos = _corte(ultimo, COMMENT_LIMIT)
     return {
         "id": sessao["id"],
         "title": _clip(titulo or "(sem pedido)", TITLE_LIMIT),
@@ -171,7 +175,9 @@ def _resumo(sessao: dict) -> dict:
         "user_turns": usuarios,
         "comments": comentarios,
         "commands": 0,
-        "last_comment": _clip(ultimo, COMMENT_LIMIT),
+        "last_comment": final,
+        "last_comment_cortado": final_cortado,
+        "last_comment_omitidos": final_omitidos,
         "command_preview": [],
         "subagents": 0,
     }

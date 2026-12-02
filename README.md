@@ -4,15 +4,18 @@
 
 Consulta local das conversas dos agentes do Cursor, Claude Code, Claude Desktop (Cowork), Claude, VS Code e Antigravity. O aplicativo roda localmente: não sobe servidor, não pede login e não altera as conversas originais.
 
-Na barra lateral, escolha o aplicativo: **Cursor**, **Claude Code**, **Claude Desktop (Cowork)**, **Claude**, **VS Code** ou **Antigravity**. Cada pasta listada corresponde a um projeto deste computador. As pastas temporárias (worktrees e pastas temporárias do Windows) ficam escondidas por padrão nas origens que listam pastas de projeto. A tela lista as conversas dessa pasta, com o pedido, os comandos executados, os comentários e o comentário final. Dá para filtrar a pasta, buscar por pedido, comando ou comentário, e restringir a leitura a pedidos, comentários, comandos ou pensamento.
+Na barra lateral, escolha o aplicativo: **Cursor**, **Claude Code**, **Claude Desktop (Cowork)**, **Claude**, **VS Code** ou **Antigravity**. Cada pasta listada corresponde a um projeto deste computador. As pastas temporárias (worktrees e pastas temporárias do Windows) ficam escondidas por padrão nas origens que listam pastas de projeto. A tela lista as conversas dessa pasta, com o pedido, os comandos executados, os comentários e o comentário final. Dá para filtrar a pasta e buscar por pedido, comando ou comentário.
 
-A conversa aberta tem três botões de exportação:
+A conversa aberta exporta a ata inteira e, na Versão 5, também o processo em recortes curtos:
 
 - **HTML** — página única, para abrir no navegador ou imprimir
 - **Markdown** — texto para arquivar ou colar em outro editor
 - **PDF** — documento paginado, com acentos
+- **Roteiro** — um passo por pedido, com os comandos daquele passo
+- **Capítulos** — a mesma conversa, com um título por pedido
+- **Rastro** — a ordem do que foi lido, buscado, executado, gravado, substituído ou apagado
 
-O arquivo exportado leva a conversa inteira. O corpo de arquivos gravados ou editados na conversa não entra: o registro fica só com o caminho.
+O arquivo da ata leva a conversa inteira. O corpo de arquivos gravados ou editados na conversa não entra: o registro fica só com o caminho. Na tela, a leitura pode ficar em pedidos, comentários, comandos, pensamento ou capítulos.
 
 Na barra lateral, escolha o idioma da interface e abra a página **Ficha técnica**, que descreve o aplicativo, o stack e as fronteiras de leitura.
 
@@ -28,6 +31,16 @@ A leitura é local. `reader.py` escolhe o leitor da origem selecionada.
 - **Antigravity:** transcrições em `~/.gemini/antigravity`. Variável: `ANTIGRAVITY2NOTES_ROOT`.
 
 Defina a variável só quando a origem não estiver nesse local.
+
+## Versão 5 — A conversa vira o processo
+
+A ata continua disponível. Os documentos novos leem a mesma conversa e não alteram as conversas de origem. Pensamento fica de fora do roteiro e dos capítulos. Senhas, tokens e strings de conexão passam pela redação antes do download. A tela da conversa segue com o texto original.
+
+- **Roteiro.** Cada pedido vira um passo. Debaixo dele ficam o pedido, os comandos daquele passo (texto, descrição e pasta de trabalho) e o comentário do agente. O que aconteceu antes do primeiro pedido entra no passo inicial. O arquivo é Markdown.
+- **Capítulos.** A vista **Capítulos**, na conversa aberta, mostra um título por pedido — a primeira linha do pedido — e, debaixo, comentário, comando e ferramenta, na ordem do passo. A vista não grava arquivo. O botão **Capítulos** baixa o mesmo recorte em Markdown; esse download é que passa pela redação.
+- **Rastro.** Uma linha por comando ou ferramenta, na ordem da conversa: leu, buscou, executou, gravou, substituiu, apagou. Outra ferramenta entra com o nome dela. O alvo é o caminho, o padrão de busca ou a primeira linha do comando com a pasta. Diff e corpo de arquivo não entram. Os verbos ficam em português.
+- **Apêndice.** No HTML, no Markdown, no PDF e na nota do Obsidian, o fio principal sai primeiro. O trabalho de cada agente auxiliar vai para o fim, num bloco **Agente auxiliar** com o identificador da sessão. A ordem dentro do fio e dentro de cada bloco é a original. A tela da conversa aberta não muda de ordem.
+- **Aviso de corte.** Quando o leitor encurta um texto, a tela, o HTML, o Markdown, o PDF e a nota do Obsidian avisam quantos caracteres ficaram de fora (`Texto cortado: N caracteres ficaram de fora.`). O trecho omitido não é gravado. O aviso também aparece no comentário final da lista e no apêndice. Os tetos de leitura continuam os mesmos.
 
 ## Organização e exportação
 
@@ -52,7 +65,7 @@ Em **Exportar pasta inteira**, **Gravar a pasta no vault** usa o mesmo caminho e
 ## Aparência e idioma
 
 - **Temas:** 18 temas dos grupos Oficiais, Fintech e GeoTech, extraídos do KaptureBOARD e guardados em `temas.json`. O padrão é Kapture SAP. Escolha em **Aparência**, na barra lateral.
-- **Idiomas:** português (Brasil), inglês, espanhol, francês (França), francês (Canadá) e alemão. Os textos ficam em `i18n.py`. A troca vale para a interface; os arquivos exportados e as mensagens lidas das conversas continuam em português.
+- **Idiomas:** português (Brasil), inglês, espanhol, francês (França), francês (Canadá) e alemão. Os textos ficam em `i18n.py`. A troca vale para a interface e para os rótulos do roteiro, dos capítulos, do apêndice e do aviso de corte. O texto lido das conversas permanece como foi escrito. Os verbos do rastro ficam em português.
 
 ## Testes
 
@@ -78,6 +91,6 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-O `requirements.txt` pede o Streamlit, para a tela, e o fpdf2, para o PDF. O ambiente `.venv` fica só nesta pasta.
+O `requirements.txt` pede o Streamlit, para a tela, o fpdf2, para gerar o PDF, e o pypdf, para os testes lerem esse PDF. O ambiente `.venv` fica só nesta pasta.
 
 O navegador abre em `http://localhost:8501`. Para encerrar, use o botão **Sair** no fim da barra lateral ou Ctrl+C no terminal. Na próxima vez, basta ativar o `.venv` e repetir o `streamlit run`.

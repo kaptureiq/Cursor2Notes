@@ -59,11 +59,21 @@ def folder_kind(slug: str) -> str:
     return "other"
 
 
-def _clip(value: str, limit: int) -> str:
+def _corte(value: str, limit: int) -> tuple[str, bool, int]:
+    """Trecho já limitado, se houve corte e quantos caracteres ficaram de fora.
+
+    O texto devolvido continua sendo só o pedaço que cabe. O restante não é guardado.
+    """
     text = (value or "").strip()
     if len(text) <= limit:
-        return text
-    return text[: limit - 1].rstrip() + "…"
+        return text, False, 0
+    kept = text[: limit - 1].rstrip()
+    return kept + "…", True, len(text) - len(kept)
+
+
+def _clip(value: str, limit: int) -> str:
+    text, _, _ = _corte(value, limit)
+    return text
 
 
 def _contained(root: Path, candidate: Path) -> Path:
@@ -284,6 +294,7 @@ def _summarize_file(path: Path) -> dict:
             if len(command_preview) < LIST_COMMANDS and event["text"]:
                 command_preview.append(_clip(event["text"].splitlines()[0], 180))
     mtime = path.stat().st_mtime
+    final, final_cortado, final_omitidos = _corte(last_comment, COMMENT_LIMIT)
     return {
         "id": path.stem,
         "title": title or "(sem pedido)",
@@ -292,7 +303,9 @@ def _summarize_file(path: Path) -> dict:
         "user_turns": users,
         "comments": comments,
         "commands": commands,
-        "last_comment": _clip(last_comment, COMMENT_LIMIT),
+        "last_comment": final,
+        "last_comment_cortado": final_cortado,
+        "last_comment_omitidos": final_omitidos,
         "command_preview": command_preview,
     }
 
@@ -339,18 +352,29 @@ def _events_from_row(row: dict, start: int, subagent: str) -> list[dict]:
         raw = "\n".join(
             str(block.get("text") or "") for block in blocks if block.get("type") == "text"
         )
-        text = _user_text(raw)
+        text, cortado, omitidos = _user_text(raw)
         if text:
-            made.append(_event("user", text, at=_user_time(raw), subagent=subagent))
+            made.append(
+                _event(
+                    "user",
+                    text,
+                    at=_user_time(raw),
+                    subagent=subagent,
+                    cortado=cortado,
+                    omitidos=omitidos,
+                )
+            )
         return _number(made, start)
     if role != "assistant":
         return []
     for block in blocks:
         kind = block.get("type")
         if kind == "text":
-            text = _clip(str(block.get("text") or ""), TEXT_LIMIT)
+            text, cortado, omitidos = _corte(str(block.get("text") or ""), TEXT_LIMIT)
             if text:
-                made.append(_event("comment", text, subagent=subagent))
+                made.append(
+                    _event("comment", text, subagent=subagent, cortado=cortado, omitidos=omitidos)
+                )
         elif kind == "tool_use":
             made.append(_tool_event(block, subagent))
     return _number(made, start)
@@ -362,7 +386,19 @@ def _number(events: list[dict], start: int) -> list[dict]:
     return events
 
 
-def _event(kind: str, text: str, *, at: str = "", detail: str = "", tool: str = "", cwd: str = "", subagent: str = "") -> dict:
+def _event(
+    kind: str,
+    text: str,
+    *,
+    at: str = "",
+    detail: str = "",
+    tool: str = "",
+    cwd: str = "",
+    subagent: str = "",
+    cortado: bool = False,
+    omitidos: int = 0,
+) -> dict:
+    marcado = bool(cortado)
     return {
         "seq": 0,
         "kind": kind,
@@ -372,6 +408,8 @@ def _event(kind: str, text: str, *, at: str = "", detail: str = "", tool: str = 
         "at": at,
         "cwd": cwd,
         "subagent": subagent,
+        "cortado": marcado,
+        "omitidos": int(omitidos) if marcado else 0,
     }
 
 
@@ -387,10 +425,10 @@ def _blocks(row: dict) -> list[dict]:
     return []
 
 
-def _user_text(raw: str) -> str:
+def _user_text(raw: str) -> tuple[str, bool, int]:
     match = USER_QUERY_RE.search(raw or "")
     text = match.group(1) if match else TAG_RE.sub("", raw or "")
-    return _clip(text, TEXT_LIMIT)
+    return _corte(text, TEXT_LIMIT)
 
 
 def _user_time(raw: str) -> str:
@@ -403,41 +441,51 @@ def _tool_event(block: dict, subagent: str) -> dict:
     raw_input = block.get("input")
     payload = raw_input if isinstance(raw_input, dict) else {}
     if name == "Shell":
+        texto, cortado, omitidos = _corte(str(payload.get("command") or ""), COMMAND_LIMIT)
         return _event(
             "command",
-            _clip(str(payload.get("command") or ""), COMMAND_LIMIT),
+            texto,
             detail=_clip(str(payload.get("description") or ""), 240),
             tool="Shell",
             cwd=_clip(str(payload.get("working_directory") or ""), 240),
             subagent=subagent,
+            cortado=cortado,
+            omitidos=omitidos,
         )
-    return _event("tool", _tool_summary(name, payload), tool=name, subagent=subagent)
+    texto, cortado, omitidos = _tool_summary(name, payload)
+    return _event(
+        "tool",
+        texto,
+        tool=name,
+        subagent=subagent,
+        cortado=cortado,
+        omitidos=omitidos,
+    )
 
 
-def _tool_summary(name: str, payload: dict) -> str:
+def _tool_summary(name: str, payload: dict) -> tuple[str, bool, int]:
     if name in {"Read", "Delete"}:
-        return _clip(str(payload.get("path") or name), 300)
-    if name == "Glob":
-        return _clip(
-            f"{payload.get('glob_pattern') or ''}  {payload.get('target_directory') or ''}".strip(),
-            300,
-        )
-    if name == "Grep":
+        bruto = str(payload.get("path") or name)
+    elif name == "Glob":
+        bruto = f"{payload.get('glob_pattern') or ''}  {payload.get('target_directory') or ''}".strip()
+    elif name == "Grep":
         where = payload.get("path") or payload.get("glob") or ""
-        return _clip(f"{payload.get('pattern') or ''}  {where}".strip(), 300)
-    if name == "Write":
-        return _clip(str(payload.get("path") or "Write"), 300)
-    if name == "StrReplace":
+        bruto = f"{payload.get('pattern') or ''}  {where}".strip()
+    elif name == "Write":
+        bruto = str(payload.get("path") or "Write")
+    elif name == "StrReplace":
         path = str(payload.get("path") or "")
         old = str(payload.get("old_string") or "").strip().splitlines()
         hint = old[0][:80] if old else ""
-        return _clip(f"{path}  {hint}".strip(), 300)
-    bits = []
-    for key, value in list(payload.items())[:4]:
-        if key in _LARGE_KEYS or isinstance(value, (dict, list)):
-            continue
-        bits.append(f"{key}={_clip(str(value), 80)}")
-    return _clip(f"{name}: {', '.join(bits)}" if bits else name, 300)
+        bruto = f"{path}  {hint}".strip()
+    else:
+        bits = []
+        for key, value in list(payload.items())[:4]:
+            if key in _LARGE_KEYS or isinstance(value, (dict, list)):
+                continue
+            bits.append(f"{key}={_clip(str(value), 80)}")
+        bruto = f"{name}: {', '.join(bits)}" if bits else name
+    return _corte(bruto, 300)
 
 
 def _iso(mtime: float) -> str:

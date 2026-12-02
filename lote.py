@@ -6,6 +6,7 @@ import io
 import zipfile
 from urllib.parse import quote
 
+import i18n
 import metadados
 import redacao
 from export_formats import build_download
@@ -19,6 +20,7 @@ def montar_zip(
     formatos: list[str],
     store: dict,
     somente_novas: bool,
+    idioma: str = i18n.PADRAO,
 ) -> tuple[bytes, list[tuple[str, str, str]]]:
     """Gera o ZIP e devolve também (chave, formato, atualizada_em) de cada arquivo gravado.
 
@@ -38,7 +40,7 @@ def montar_zip(
             for fmt in formatos:
                 if somente_novas and not metadados.precisa_exportar(store, chave, fmt, atualizada):
                     continue
-                dados, nome, _ = build_download(detalhe, folder, fmt, registro["tags"], registro["favorita"])
+                dados, nome, _ = build_download(detalhe, folder, fmt, registro["tags"], registro["favorita"], idioma)
                 caminho = f"{PASTAS[fmt]}/{nome}"
                 zf.writestr(caminho, dados)
                 gravados.append((chave, fmt, atualizada))

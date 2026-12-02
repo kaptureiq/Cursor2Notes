@@ -7,6 +7,7 @@ import logging
 import re
 from pathlib import Path
 
+import i18n
 import redacao
 
 CONFIG_PDF = Path(__file__).with_name("export.json")
@@ -55,7 +56,13 @@ def file_stem(title: str, session_id: str) -> str:
     return f"{cleaned} ({short})"
 
 
-def to_markdown(detail: dict, folder: dict, tags: list[str] | None = None, favorita: bool = False) -> str:
+def to_markdown(
+    detail: dict,
+    folder: dict,
+    tags: list[str] | None = None,
+    favorita: bool = False,
+    idioma: str = i18n.PADRAO,
+) -> str:
     session = detail.get("session") or {}
     lines = [
         *_front_matter(session, folder, tags or [], favorita),
@@ -71,11 +78,13 @@ def to_markdown(detail: dict, folder: dict, tags: list[str] | None = None, favor
         "",
     ]
     final = (session.get("last_comment") or "").strip()
+    aviso = _aviso_comentario(session, idioma)
     if final:
         lines.extend(["## Comentário final", "", _quote(final), ""])
+        if aviso:
+            lines.extend([f"_{aviso}_", ""])
     lines.extend(["## Conversa", ""])
-    for event in detail.get("events") or []:
-        lines.extend(_markdown_event(event))
+    lines.extend(_linhas_eventos(detail.get("events") or [], _markdown_event, idioma))
     if session.get("truncated"):
         lines.extend(
             [
@@ -93,6 +102,7 @@ def to_obsidian(
     favorita: bool = False,
     origem: str = "",
     voltar_indice: bool = False,
+    idioma: str = i18n.PADRAO,
 ) -> str:
     """Markdown da nota de vault. O download de `to_markdown` não passa por aqui."""
     session = detail.get("session") or {}
@@ -116,11 +126,13 @@ def to_obsidian(
         ]
     )
     final = (session.get("last_comment") or "").strip()
+    aviso = _aviso_comentario(session, idioma)
     if final:
         lines.extend(["## Comentário final", "", _quote(final), ""])
+        if aviso:
+            lines.extend([f"_{aviso}_", ""])
     lines.extend(["## Conversa", ""])
-    for event in detail.get("events") or []:
-        lines.extend(_obsidian_event(event))
+    lines.extend(_linhas_eventos(detail.get("events") or [], _obsidian_event, idioma))
     if session.get("truncated"):
         lines.extend(
             [
@@ -141,7 +153,19 @@ _CALLOUT = {
 }
 
 
-def _obsidian_event(event: dict) -> list[str]:
+def _aviso_corte(event: dict, idioma: str) -> str:
+    if not event.get("cortado"):
+        return ""
+    return i18n.texto(idioma, "evento.cortado", n=int(event.get("omitidos") or 0))
+
+
+def _aviso_comentario(session: dict, idioma: str) -> str:
+    if not session.get("last_comment_cortado"):
+        return ""
+    return i18n.texto(idioma, "evento.cortado", n=int(session.get("last_comment_omitidos") or 0))
+
+
+def _obsidian_event(event: dict, idioma: str = i18n.PADRAO) -> list[str]:
     tipo = _CALLOUT.get(str(event.get("kind") or ""), "info")
     when = f" · {event['at']}" if event.get("at") else ""
     linhas = [f"> [!{tipo}] {kind_label(event)}{when}"]
@@ -151,6 +175,9 @@ def _obsidian_event(event: dict) -> list[str]:
     texto = str(event.get("text") or "")
     if texto:
         partes.append(texto)
+    aviso = _aviso_corte(event, idioma)
+    if aviso:
+        partes.append(aviso)
     if event.get("cwd"):
         partes.append(str(event["cwd"]))
     if event.get("subagent") and event.get("kind") != "subagent":
@@ -162,17 +189,19 @@ def _obsidian_event(event: dict) -> list[str]:
     return linhas
 
 
-def to_html(detail: dict, folder: dict) -> str:
+def to_html(detail: dict, folder: dict, idioma: str = i18n.PADRAO) -> str:
     session = detail.get("session") or {}
     title = session.get("title") or "(sem pedido)"
     final = (session.get("last_comment") or "").strip()
     final_html = ""
     if final:
+        aviso = _aviso_comentario(session, idioma)
+        aviso_html = f"<p class=\"corte\">{html.escape(aviso)}</p>" if aviso else ""
         final_html = (
             "<blockquote class=\"final\"><span>Comentário final</span>"
-            f"<p>{_paragraphs(final)}</p></blockquote>"
+            f"<p>{_paragraphs(final)}</p>{aviso_html}</blockquote>"
         )
-    events = "\n".join(_html_event(event) for event in detail.get("events") or [])
+    events = _html_conversa(detail.get("events") or [], idioma)
     note = ""
     if session.get("truncated"):
         note = (
@@ -193,6 +222,7 @@ body {{
   font: 16px/1.5 "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0;
 }}
 h1 {{ font-size: 1.6rem; line-height: 1.3; margin: 0 0 0.75rem; }}
+h2.apendice {{ font-size: 1.15rem; margin: 1.75rem 0 0.6rem; }}
 .meta, .note {{ color: #94a3b8; }}
 .final {{
   margin: 1.25rem 0; padding: 0.8rem 1rem; border-left: 3px solid #38bdf8;
@@ -205,7 +235,7 @@ h1 {{ font-size: 1.6rem; line-height: 1.3; margin: 0 0 0.75rem; }}
 .ev.comment .tag {{ color: #cbd5e1; }}
 .ev.command .tag {{ color: #6ee7b7; }}
 .ev.tool .tag, .ev.subagent .tag {{ color: #94a3b8; }}
-time, .cwd, .detail {{ color: #94a3b8; font-size: 0.85rem; }}
+time, .cwd, .detail, .corte {{ color: #94a3b8; font-size: 0.85rem; }}
 pre {{
   white-space: pre-wrap; word-break: break-word; margin: 0.4rem 0 0;
   font-family: Consolas, monospace; font-size: 0.9rem;
@@ -267,7 +297,7 @@ def _pdf_seguro(valor):
     return valor
 
 
-def to_pdf(detail: dict, folder: dict) -> bytes:
+def to_pdf(detail: dict, folder: dict, idioma: str = i18n.PADRAO) -> bytes:
     detail = _pdf_seguro(detail)
     folder = _pdf_seguro(folder)
     from fpdf import FPDF
@@ -325,12 +355,24 @@ def to_pdf(detail: dict, folder: dict) -> bytes:
         pdf.set_font("Body", size=11)
         pdf.set_text_color(15, 23, 42)
         pdf.multi_cell(pdf.epw, 6, final, wrapmode="CHAR", new_x="LMARGIN", new_y="NEXT")
+        aviso = _aviso_comentario(session, idioma)
+        if aviso:
+            pdf.set_font("Body", size=9)
+            pdf.set_text_color(100, 116, 139)
+            pdf.multi_cell(pdf.epw, 5, _pdf_texto(aviso), wrapmode="CHAR", new_x="LMARGIN", new_y="NEXT")
+            pdf.set_text_color(15, 23, 42)
     pdf.ln(3)
     pdf.set_font("Body", "B", 13)
     pdf.set_text_color(15, 23, 42)
     pdf.multi_cell(pdf.epw, 7, "Conversa", new_x="LMARGIN", new_y="NEXT")
-    for event in detail.get("events") or []:
-        _pdf_event(pdf, event)
+    fio, apendices = _separar_fio(detail.get("events") or [])
+    for event in fio:
+        _pdf_event(pdf, event, idioma)
+    rotulo = _pdf_texto(i18n.texto(idioma, "export.apendice"))
+    for agente, grupo in apendices:
+        _pdf_secao(pdf, _pdf_texto(f"{rotulo} {agente}"))
+        for event in grupo:
+            _pdf_event(pdf, event, idioma)
     if session.get("truncated"):
         pdf.ln(2)
         pdf.set_font("Body", size=9)
@@ -351,24 +393,25 @@ def build_download(
     fmt: str,
     tags: list[str] | None = None,
     favorita: bool = False,
+    idioma: str = i18n.PADRAO,
 ) -> tuple[bytes, str, str]:
     detail = redacao.redact_detail(detail, redacao.load_rules())
     session = detail.get("session") or {}
     stem = file_stem(str(session.get("title") or ""), str(session.get("id") or ""))
     kind = (fmt or "").lower()
     if kind == "html":
-        return to_html(detail, folder).encode("utf-8"), f"{stem}.html", "text/html"
+        return to_html(detail, folder, idioma).encode("utf-8"), f"{stem}.html", "text/html"
     if kind in {"md", "markdown"}:
-        return to_markdown(detail, folder, tags, favorita).encode("utf-8"), f"{stem}.md", "text/markdown"
+        return to_markdown(detail, folder, tags, favorita, idioma).encode("utf-8"), f"{stem}.md", "text/markdown"
     if kind == "pdf":
-        return to_pdf(detail, folder), f"{stem}.pdf", "application/pdf"
+        return to_pdf(detail, folder, idioma), f"{stem}.pdf", "application/pdf"
     raise ExportError("Formato de exportação desconhecido.")
 
 
-def events_html(events: list[dict]) -> str:
+def events_html(events: list[dict], idioma: str = i18n.PADRAO) -> str:
     if not events:
         return "<p class=\"note\">Nenhum evento neste filtro.</p>"
-    return "\n".join(_html_event(event) for event in events)
+    return "\n".join(_html_event(event, idioma) for event in events)
 
 
 def _front_matter(
@@ -392,7 +435,72 @@ def _front_matter(
     return ["---", *(f"{chave}: {json.dumps(valor, ensure_ascii=False)}" for chave, valor in campos), "---"]
 
 
-def _markdown_event(event: dict) -> list[str]:
+
+def _id_apendice(event: dict) -> str:
+    """Id do apêndice. Sem id, o evento permanece no fio principal.
+
+    O campo subagent identifica o agente. O marcador kind == subagent
+    com ferramenta subagent traz esse mesmo id no texto.
+    """
+    agente = str(event.get("subagent") or "").strip()
+    if agente:
+        return agente
+    if str(event.get("kind") or "") == "subagent" and str(event.get("tool") or "") == "subagent":
+        return str(event.get("text") or "").strip()
+    return ""
+
+
+def _separar_fio(events: list[dict]) -> tuple[list[dict], list[tuple[str, list[dict]]]]:
+    """Separa o fio dos apêndices, preservando a ordem original de cada bloco."""
+    fio: list[dict] = []
+    grupos: dict[str, list[dict]] = {}
+    ordem: list[str] = []
+    for event in events:
+        agente = _id_apendice(event)
+        if not agente:
+            fio.append(event)
+            continue
+        if agente not in grupos:
+            grupos[agente] = []
+            ordem.append(agente)
+        grupos[agente].append(event)
+    return fio, [(agente, grupos[agente]) for agente in ordem]
+
+
+def _rotulo_apendice(idioma: str) -> str:
+    return i18n.texto(idioma, "export.apendice")
+
+
+def _linhas_eventos(events: list[dict], desenhar, idioma: str) -> list[str]:
+    fio, apendices = _separar_fio(events)
+    linhas: list[str] = []
+    for event in fio:
+        linhas.extend(desenhar(event, idioma))
+    for agente, grupo in apendices:
+        linhas.extend([f"## {_rotulo_apendice(idioma)} {agente}", ""])
+        for event in grupo:
+            linhas.extend(desenhar(event, idioma))
+    return linhas
+
+
+def _html_conversa(events: list[dict], idioma: str) -> str:
+    fio, apendices = _separar_fio(events)
+    partes = [_html_event(event, idioma) for event in fio]
+    rotulo = html.escape(_rotulo_apendice(idioma))
+    for agente, grupo in apendices:
+        partes.append(f"<h2 class=\"apendice\">{rotulo} {html.escape(agente)}</h2>")
+        partes.extend(_html_event(event, idioma) for event in grupo)
+    return "\n".join(partes)
+
+
+def _pdf_secao(pdf, titulo: str) -> None:
+    pdf.ln(3)
+    pdf.set_font("Body", "B", 13)
+    pdf.set_text_color(15, 23, 42)
+    pdf.multi_cell(pdf.epw, 7, titulo, new_x="LMARGIN", new_y="NEXT")
+
+
+def _markdown_event(event: dict, idioma: str = i18n.PADRAO) -> list[str]:
     label = kind_label(event)
     when = f" · {event['at']}" if event.get("at") else ""
     lines = [f"### {event.get('seq') or ''} · {label}{when}", ""]
@@ -403,6 +511,9 @@ def _markdown_event(event: dict) -> list[str]:
         lines.extend([_indent(text), ""])
     elif text:
         lines.extend([_quote(text), ""])
+    aviso = _aviso_corte(event, idioma)
+    if aviso:
+        lines.extend([f"_{aviso}_", ""])
     if event.get("cwd"):
         lines.extend([f"`{event['cwd']}`", ""])
     if event.get("subagent") and event.get("kind") != "subagent":
@@ -410,7 +521,7 @@ def _markdown_event(event: dict) -> list[str]:
     return lines
 
 
-def _html_event(event: dict) -> str:
+def _html_event(event: dict, idioma: str = i18n.PADRAO) -> str:
     kind = html.escape(str(event.get("kind") or "tool"))
     label = html.escape(kind_label(event))
     when = f"<time>{html.escape(str(event['at']))}</time>" if event.get("at") else ""
@@ -424,14 +535,16 @@ def _html_event(event: dict) -> str:
         body = f"<p>{_paragraphs(text)}</p>"
     else:
         body = ""
+    aviso = _aviso_corte(event, idioma)
+    corte = f"<p class=\"corte\">{html.escape(aviso)}</p>" if aviso else ""
     cwd = f"<p class=\"cwd\">{html.escape(str(event['cwd']))}</p>" if event.get("cwd") else ""
     return (
         f"<article class=\"ev {kind}\"><header><span class=\"tag\">{label}</span>{when}</header>"
-        f"{detail}{body}{cwd}</article>"
+        f"{detail}{body}{corte}{cwd}</article>"
     )
 
 
-def _pdf_event(pdf, event: dict) -> None:
+def _pdf_event(pdf, event: dict, idioma: str = i18n.PADRAO) -> None:
     pdf.ln(2)
     pdf.set_font("Body", "B", 10)
     pdf.set_text_color(*_pdf_color(event.get("kind")))
@@ -457,6 +570,12 @@ def _pdf_event(pdf, event: dict) -> None:
         else:
             pdf.set_font("Body", size=11)
         pdf.multi_cell(pdf.epw, 5, text, wrapmode="CHAR", new_x="LMARGIN", new_y="NEXT")
+    aviso = _aviso_corte(event, idioma)
+    if aviso:
+        pdf.set_font("Body", size=9)
+        pdf.set_text_color(100, 116, 139)
+        pdf.multi_cell(pdf.epw, 4, _pdf_texto(aviso), wrapmode="CHAR", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_text_color(15, 23, 42)
     if event.get("cwd"):
         pdf.set_font("Body", size=8)
         pdf.set_text_color(100, 116, 139)

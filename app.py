@@ -15,8 +15,11 @@ import streamlit as st
 import i18n
 import metadados
 import obsidian_vault
+import processo
+import redacao
+import rastro
 import temas
-from export_formats import ExportError, build_download, events_html
+from export_formats import ExportError, build_download, events_html, file_stem
 from obsidian_vault import VaultError
 from lote import montar_zip
 from metadados import MetadadosError
@@ -87,9 +90,42 @@ def load_detail(fonte: str, slug: str, session_id: str, updated_at: str, full: b
 
 
 @st.cache_data(show_spinner=False)
-def cached_download(fonte: str, slug: str, session_id: str, updated_at: str, label: str, fmt: str, tags: tuple, favorita: bool):
+def cached_download(fonte: str, slug: str, session_id: str, updated_at: str, label: str, fmt: str, tags: tuple, favorita: bool, idioma: str):
     detail = load_detail(fonte, slug, session_id, updated_at, True)
-    return build_download(detail, {"slug": slug, "label": label}, fmt, list(tags), favorita)
+    return build_download(detail, {"slug": slug, "label": label}, fmt, list(tags), favorita, idioma)
+
+
+@st.cache_data(show_spinner=False)
+def cached_roteiro(fonte: str, slug: str, session_id: str, updated_at: str, label: str, idioma: str):
+    """Roteiro da conversa inteira. A tela segue com o detalhe original, sem redação."""
+    detail = load_detail(fonte, slug, session_id, updated_at, True)
+    pasta = {"slug": slug, "label": label}
+    texto = processo.to_roteiro(detail, pasta, idioma=idioma)
+    session = redacao.redact_detail(detail, redacao.load_rules()).get("session") or {}
+    stem = file_stem(str(session.get("title") or ""), str(session.get("id") or ""))
+    return texto.encode("utf-8"), f"{stem} - roteiro.md", "text/markdown"
+
+
+@st.cache_data(show_spinner=False)
+def cached_capitulos(fonte: str, slug: str, session_id: str, updated_at: str, label: str, idioma: str):
+    """Download dos capítulos. A tela chama to_capitulos no detalhe original."""
+    detail = load_detail(fonte, slug, session_id, updated_at, True)
+    pasta = {"slug": slug, "label": label}
+    limpo = redacao.redact_detail(detail, redacao.load_rules())
+    texto = processo.to_capitulos(limpo, pasta, idioma=idioma)
+    session = limpo.get("session") or {}
+    stem = file_stem(str(session.get("title") or ""), str(session.get("id") or ""))
+    return texto.encode("utf-8"), f"{stem} - capitulos.md", "text/markdown"
+
+
+@st.cache_data(show_spinner=False)
+def cached_rastro(fonte: str, slug: str, session_id: str, updated_at: str, label: str):
+    detail = load_detail(fonte, slug, session_id, updated_at, True)
+    limpo = redacao.redact_detail(detail, redacao.load_rules())
+    texto = rastro.to_rastro(limpo, {"slug": slug, "label": label})
+    session = limpo.get("session") or {}
+    nome = f"{file_stem(str(session.get('title') or ''), str(session.get('id') or session_id))}-rastro.md"
+    return texto.encode("utf-8"), nome, "text/markdown"
 
 
 @st.cache_data(show_spinner=False)
@@ -141,6 +177,9 @@ def main() -> None:
             load_session_list.clear()
             load_detail.clear()
             cached_download.clear()
+            cached_roteiro.clear()
+            cached_capitulos.clear()
+            cached_rastro.clear()
             st.rerun()
         pasta_box = st.container()
         aparencia_box = st.container()
@@ -312,37 +351,53 @@ def _render_detail(folder: dict, found: list[dict]) -> None:
 
     final = (session.get("last_comment") or "").strip()
     if final:
-        st.html(f"<div class=\"final\"><span>{T('detalhe.final')}</span><p>{_plain(final)}</p></div>")
+        aviso = ""
+        if session.get("last_comment_cortado"):
+            linha = _plain(T("evento.cortado", n=int(session.get("last_comment_omitidos") or 0)))
+            aviso = f"<p class=\"corte\">{linha}</p>"
+        st.html(
+            f"<div class=\"final\"><span>{T('detalhe.final')}</span><p>{_plain(final)}</p>{aviso}</div>"
+        )
 
     view = st.radio(
         T("detalhe.filtro"),
-        options=("conversation", "user", "comment", "command", "thinking"),
+        options=("conversation", "user", "comment", "command", "thinking", "chapters"),
         format_func=lambda item: T({
             "conversation": "vista.conversa",
             "user": "vista.pedido",
             "comment": "vista.comentario",
             "command": "vista.comando",
             "thinking": "vista.pensamento",
+            "chapters": "vista.capitulos",
         }[item]),
         horizontal=True,
         label_visibility="collapsed",
     )
-    show_tools = st.checkbox(T("detalhe.ferramentas"))
-    visible = [
-        event
-        for event in detail.get("events") or []
-        if _visible(event, view, show_tools)
-    ]
+    visible = None
+    if view != "chapters":
+        show_tools = st.checkbox(T("detalhe.ferramentas"))
+        visible = [
+            event
+            for event in detail.get("events") or []
+            if _visible(event, view, show_tools)
+        ]
     if session.get("truncated"):
         st.caption(f"{T('detalhe.omitidos_tela')} {T('detalhe.omitidos_arquivo')}")
     with st.container(height=680, border=True):
-        st.html(events_html(visible))
+        if view == "chapters":
+            st.markdown(processo.to_capitulos(
+                detail,
+                folder,
+                idioma=st.session_state.get("idioma", i18n.PADRAO),
+            ))
+        else:
+            st.html(events_html(visible, st.session_state.get("idioma", i18n.PADRAO)))
 
 
 def _export_bar(folder: dict, summary: dict) -> None:
     st.markdown(f"**{T('export.conversa')}**")
     registro = metadados.obter(metadados.carregar(), metadados.chave(folder["slug"], summary["id"]))
-    columns = st.columns(3)
+    columns = st.columns(6)
     for column, fmt, label in zip(columns, ("html", "markdown", "pdf"), ("HTML", "Markdown", "PDF")):
         with column:
             try:
@@ -356,6 +411,7 @@ def _export_bar(folder: dict, summary: dict) -> None:
                         fmt,
                         tuple(registro["tags"]),
                         registro["favorita"],
+                        st.session_state.get("idioma", i18n.PADRAO),
                     )
             except CursorSessionsError as exc:
                 st.error(exc.detail)
@@ -373,7 +429,97 @@ def _export_bar(folder: dict, summary: dict) -> None:
                 on_click=_registrar_exportacao,
                 args=(folder["slug"], summary["id"], summary.get("updated_at") or "", fmt),
             )
+    with columns[3]:
+        _botao_roteiro(folder, summary)
+    with columns[4]:
+        _botao_capitulos(folder, summary)
+    with columns[5]:
+        _botao_rastro(folder, summary)
     _obsidian_conversa(folder, summary)
+
+
+def _botao_roteiro(folder: dict, summary: dict) -> None:
+    try:
+        with st.spinner(T("export.preparando")):
+            data, name, mime = cached_roteiro(
+                folder["fonte"],
+                folder["slug"],
+                summary["id"],
+                summary.get("updated_at") or "",
+                folder.get("label") or folder["slug"],
+                st.session_state.get("idioma", i18n.PADRAO),
+            )
+    except CursorSessionsError as exc:
+        st.error(exc.detail)
+        return
+    except (ExportError, redacao.RedacaoError) as exc:
+        st.error(str(exc))
+        return
+    st.download_button(
+        T("roteiro.botao"),
+        data=data,
+        file_name=name,
+        mime=mime,
+        key=f"dl-{summary['id']}-roteiro",
+        use_container_width=True,
+        on_click=_registrar_exportacao,
+        args=(folder["slug"], summary["id"], summary.get("updated_at") or "", "roteiro"),
+    )
+
+
+def _botao_capitulos(folder: dict, summary: dict) -> None:
+    try:
+        with st.spinner(T("export.preparando")):
+            data, name, mime = cached_capitulos(
+                folder["fonte"],
+                folder["slug"],
+                summary["id"],
+                summary.get("updated_at") or "",
+                folder.get("label") or folder["slug"],
+                st.session_state.get("idioma", i18n.PADRAO),
+            )
+    except CursorSessionsError as exc:
+        st.error(exc.detail)
+        return
+    except (ExportError, redacao.RedacaoError) as exc:
+        st.error(str(exc))
+        return
+    st.download_button(
+        T("capitulos.botao"),
+        data=data,
+        file_name=name,
+        mime=mime,
+        key=f"dl-{summary['id']}-capitulos",
+        use_container_width=True,
+        on_click=_registrar_exportacao,
+        args=(folder["slug"], summary["id"], summary.get("updated_at") or "", "capitulos"),
+    )
+
+
+def _botao_rastro(folder: dict, summary: dict) -> None:
+    try:
+        with st.spinner(T("export.preparando")):
+            data, name, mime = cached_rastro(
+                folder["fonte"],
+                folder["slug"],
+                summary["id"],
+                summary.get("updated_at") or "",
+                folder.get("label") or folder["slug"],
+            )
+    except CursorSessionsError as exc:
+        st.error(exc.detail)
+        return
+    except (ExportError, redacao.RedacaoError) as exc:
+        st.error(str(exc))
+        return
+    st.download_button(
+        T("rastro.botao"),
+        data=data,
+        file_name=name,
+        mime=mime,
+        key=f"dl-{summary['id']}-rastro",
+        use_container_width=True,
+    )
 
 
 def _obsidian_conversa(folder: dict, summary: dict) -> None:
@@ -421,6 +567,7 @@ def _gravar_conversa_no_vault(folder: dict, summary: dict, sobrescrever: bool) -
                 registro["favorita"],
                 sobrescrever=sobrescrever,
                 hash_anterior=registro["hash_obsidian"],
+                idioma=st.session_state.get("idioma", i18n.PADRAO),
             )
         if not nota.protegida:
             relativo = nota.arquivo.resolve().relative_to(vault.resolve()).as_posix()
@@ -482,7 +629,8 @@ def _trazer_do_vault(folder: dict, summary: dict) -> None:
                 True,
             )
             texto, novo = obsidian_vault.ler_anotacao(
-                vault, detalhe, folder, registro["tags"], registro["favorita"]
+                vault, detalhe, folder, registro["tags"], registro["favorita"],
+                idioma=st.session_state.get("idioma", i18n.PADRAO),
             )
         metadados.definir_nota_obsidian(dados, chave, texto if novo else "")
         metadados.salvar(dados)
@@ -511,7 +659,10 @@ def _exportar_pasta(folder: dict, payload: dict) -> None:
                 for resumo in payload.get("sessions") or []:
                     detalhe = load_detail(folder["fonte"], folder["slug"], resumo["id"], resumo.get("updated_at") or "", True)
                     conversas.append((resumo, detalhe))
-                conteudo, gravados = montar_zip(folder, conversas, formatos, metadados.carregar(), somente_novas)
+                conteudo, gravados = montar_zip(
+                    folder, conversas, formatos, metadados.carregar(), somente_novas,
+                    st.session_state.get("idioma", i18n.PADRAO),
+                )
             st.session_state["zip_pronto"] = {
                 "slug": folder["slug"],
                 "nome": _nome_zip(folder),
@@ -566,7 +717,8 @@ def _gravar_pasta_no_vault(
                 conversas.append((resumo, detalhe))
             dados = metadados.carregar()
             gravados, puladas, protegidas = obsidian_vault.gravar_pasta(
-                vault, folder, conversas, dados, somente_novas, sobrescrever
+                vault, folder, conversas, dados, somente_novas, sobrescrever,
+                idioma=st.session_state.get("idioma", i18n.PADRAO),
             )
             removidas: list[str] = []
             mantidas: list[str] = []

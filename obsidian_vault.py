@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
+import i18n
 import redacao
 import metadados
 from export_formats import CONFIG_PDF, file_stem, to_obsidian
@@ -74,6 +75,7 @@ def gravar_nota(
     favorita: bool = False,
     sobrescrever: bool = False,
     hash_anterior: str = "",
+    idioma: str = i18n.PADRAO,
 ) -> NotaGravada:
     """Escreve um único `.md` dentro de `Cursor2Notes/<origem>/<pasta>/`.
 
@@ -91,7 +93,7 @@ def gravar_nota(
     destino.mkdir(parents=True, exist_ok=True)
     nome = file_stem(str(sessao.get("title") or ""), str(sessao.get("id") or "")) + ".md"
     arquivo = _dentro(base, destino / nome)
-    conteudo = to_obsidian(limpo, folder, tags or [], favorita, origem, voltar_indice=True)
+    conteudo = to_obsidian(limpo, folder, tags or [], favorita, origem, voltar_indice=True, idioma=idioma)
     gerado = hash_texto(conteudo)
     protegida = _editada(arquivo, conteudo, hash_anterior) and not sobrescrever
     if not protegida:
@@ -165,6 +167,7 @@ def gravar_pasta(
     store: dict,
     somente_novas: bool,
     sobrescrever: bool = False,
+    idioma: str = i18n.PADRAO,
 ) -> tuple[list[tuple[str, str, str]], int, list[str]]:
     """Grava as conversas da pasta. Não apaga nota de conversa que sumiu da lista.
 
@@ -189,6 +192,7 @@ def gravar_pasta(
             registro["favorita"],
             sobrescrever=sobrescrever,
             hash_anterior=registro.get("hash_obsidian") or "",
+            idioma=idioma,
         )
         if nota.protegida:
             protegidas.append(nota.arquivo.name)
@@ -248,6 +252,7 @@ def ler_anotacao(
     folder: dict,
     tags: list[str] | None = None,
     favorita: bool = False,
+    idioma: str = i18n.PADRAO,
 ) -> tuple[str, bool]:
     """Lê a nota do vault. Devolve o texto e se ele diverge do Markdown gerado.
 
@@ -264,7 +269,7 @@ def ler_anotacao(
     if arquivo is None:
         raise VaultError("sem_nota")
     atual = arquivo.read_text(encoding="utf-8")
-    gerado = to_obsidian(limpo, folder, tags or [], favorita, origem, voltar_indice=True)
+    gerado = to_obsidian(limpo, folder, tags or [], favorita, origem, voltar_indice=True, idioma=idioma)
     if hash_texto(atual) == hash_texto(gerado):
         return "", False
     return atual, True

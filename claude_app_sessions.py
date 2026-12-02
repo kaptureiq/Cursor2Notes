@@ -22,6 +22,7 @@ from cursor_agent_sessions import (
     TITLE_LIMIT,
     CursorSessionsError,
     _clip,
+    _corte,
     _event,
 )
 from v8_value import V8Error, decode
@@ -141,21 +142,21 @@ def _hora(valor) -> str:
     return quando.astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _texto_bloco(bloco: dict) -> str:
+def _texto_bloco(bloco: dict) -> tuple[str, bool, int]:
     texto = bloco.get("text") or bloco.get("thinking") or ""
     if not isinstance(texto, str):
-        return ""
-    return _clip(texto, TEXT_LIMIT)
+        return "", False, 0
+    return _corte(texto, TEXT_LIMIT)
 
 
-def _resumo_ferramenta(nome: str, entrada) -> str:
+def _resumo_ferramenta(nome: str, entrada) -> tuple[str, bool, int]:
     if not isinstance(entrada, dict):
-        return _clip(nome, 300)
+        return _corte(nome, 300)
     for campo in RESUMO:
         valor = entrada.get(campo)
         if isinstance(valor, str) and valor.strip():
-            return _clip(f"{nome}: {valor.strip()}", 300)
-    return _clip(nome, 300)
+            return _corte(f"{nome}: {valor.strip()}", 300)
+    return _corte(nome, 300)
 
 
 def _eventos_mensagem(mensagem: dict) -> list[dict]:
@@ -167,32 +168,47 @@ def _eventos_mensagem(mensagem: dict) -> list[dict]:
             continue
         tipo = bloco.get("type")
         if sender == "human" and tipo == "text":
-            texto = _texto_bloco(bloco)
+            texto, cortado, omitidos = _texto_bloco(bloco)
             if texto:
-                feitos.append(_event("user", texto, at=quando))
+                feitos.append(_event("user", texto, at=quando, cortado=cortado, omitidos=omitidos))
         elif sender == "assistant" and tipo == "thinking":
-            texto = _texto_bloco(bloco)
+            texto, cortado, omitidos = _texto_bloco(bloco)
             if texto:
-                feitos.append(_event("thinking", texto, at=quando, detail=_clip(str(bloco.get("title") or ""), 80)))
+                feitos.append(
+                    _event(
+                        "thinking",
+                        texto,
+                        at=quando,
+                        detail=_clip(str(bloco.get("title") or ""), 80),
+                        cortado=cortado,
+                        omitidos=omitidos,
+                    )
+                )
         elif sender == "assistant" and tipo == "text":
-            texto = _texto_bloco(bloco)
+            texto, cortado, omitidos = _texto_bloco(bloco)
             if texto:
-                feitos.append(_event("comment", texto, at=quando))
+                feitos.append(_event("comment", texto, at=quando, cortado=cortado, omitidos=omitidos))
         elif sender == "assistant" and tipo == "tool_use":
             nome = str(bloco.get("name") or "tool")
             entrada = bloco.get("input") if isinstance(bloco.get("input"), dict) else {}
             if nome in COMANDOS:
+                texto, cortado, omitidos = _corte(str(entrada.get("command") or entrada.get("cmd") or ""), COMMAND_LIMIT)
                 feitos.append(
                     _event(
                         "command",
-                        _clip(str(entrada.get("command") or entrada.get("cmd") or ""), COMMAND_LIMIT),
+                        texto,
                         detail=_clip(str(entrada.get("description") or ""), 240),
                         tool=nome,
                         at=quando,
+                        cortado=cortado,
+                        omitidos=omitidos,
                     )
                 )
             else:
-                feitos.append(_event("tool", _resumo_ferramenta(nome, entrada), tool=nome, at=quando))
+                texto, cortado, omitidos = _resumo_ferramenta(nome, entrada)
+                feitos.append(
+                    _event("tool", texto, tool=nome, at=quando, cortado=cortado, omitidos=omitidos)
+                )
     return feitos
 
 
@@ -488,6 +504,7 @@ def _resumo(conversa: dict, eventos: list[dict]) -> dict:
                 break
     if not atualizado:
         atualizado = _hora(conversa.get("conversationUpdatedAt") or conversa.get("writtenAt"))
+    final, final_cortado, final_omitidos = _corte(ultimo, COMMENT_LIMIT)
     return {
         "id": conversa.get("conversationUuid"),
         "title": titulo,
@@ -496,7 +513,9 @@ def _resumo(conversa: dict, eventos: list[dict]) -> dict:
         "user_turns": usuarios,
         "comments": comentarios,
         "commands": comandos,
-        "last_comment": _clip(ultimo, COMMENT_LIMIT),
+        "last_comment": final,
+        "last_comment_cortado": final_cortado,
+        "last_comment_omitidos": final_omitidos,
         "command_preview": previa,
         "subagents": 0,
     }
